@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ripple Join — Scanning Animation</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap');
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'DM Sans', system-ui, sans-serif; background: #fafaf8; color: #2C2C2A; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 32px 24px; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { font-size: 14px; color: #888780; margin-bottom: 24px; }
+  .card { background: #fff; border: 1px solid #e8e6e0; border-radius: 14px; padding: 28px 24px; width: 100%; max-width: 760px; }
+  .stats-row { display: flex; gap: 20px; justify-content: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .stat-box { text-align: center; }
+  .stat-lbl { font-size: 11px; color: #888780; letter-spacing: 0.03em; text-transform: uppercase; }
+  .stat-val { font-size: 20px; font-weight: 600; color: #2C2C2A; }
+  .narration { font-size: 13px; color: #5F5E5A; text-align: center; min-height: 48px; margin: 10px 0 16px; line-height: 1.55; padding: 0 12px; }
+  svg text { font-family: 'DM Sans', system-ui, sans-serif; }
+  .match-log { font-size: 12px; color: #5F5E5A; text-align: center; margin-top: 8px; min-height: 20px; }
+  .legend { display: flex; gap: 14px; justify-content: center; font-size: 11px; color: #888780; margin-top: 14px; flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 5px; }
+  .legend-sw { width: 11px; height: 11px; border-radius: 3px; }
+  .controls { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .btn { padding: 8px 20px; border-radius: 8px; border: 1px solid #D3D1C7; background: #fff; font-family: inherit; font-size: 13px; font-weight: 500; color: #2C2C2A; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: #F1EFE8; }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: #2C2C2A; color: #fff; border-color: #2C2C2A; }
+  .btn.primary:hover { background: #444441; }
+  .sp-lbl { font-size: 12px; color: #888780; min-width: 64px; text-align: center; }
+  input[type=range] { width: 80px; accent-color: #7F77DD; }
+  .direction-label { font-size: 12px; color: #888780; text-align: center; margin-bottom: 10px; letter-spacing: 0.05em; }
+</style>
+</head>
+<body>
+
+<h1>Ripple Join: incremental scanning animation</h1>
+<p class="subtitle">Each new sample is checked one-by-one against all previously seen tuples in the other table</p>
+
+<div class="card">
+  <div class="direction-label">TABLE L ⋈ TABLE R — JOIN ON COLOR</div>
+  <div class="stats-row">
+    <div class="stat-box"><div class="stat-lbl">Round</div><div class="stat-val" id="s-round">0</div></div>
+    <div class="stat-box"><div class="stat-lbl">Sampled L</div><div class="stat-val" id="s-sl">0 / 6</div></div>
+    <div class="stat-box"><div class="stat-lbl">Sampled R</div><div class="stat-val" id="s-sr">0 / 6</div></div>
+    <div class="stat-box"><div class="stat-lbl">Matches</div><div class="stat-val" id="s-matches">0</div></div>
+    <div class="stat-box"><div class="stat-lbl">SUM(val×wt)</div><div class="stat-val" id="s-sum">0</div></div>
+  </div>
+  <div class="narration" id="narration">Press <strong>Next step</strong> to begin. Each round: sample one from L, scan all seen R; then sample one from R, scan all seen L.</div>
+  <svg id="graph" width="100%" viewBox="0 0 700 360"></svg>
+  <div class="match-log" id="match-log"></div>
+  <div class="legend">
+    <div class="legend-item"><div class="legend-sw" style="background:#F1EFE8;border:1px solid #D3D1C7"></div> Not sampled</div>
+    <div class="legend-item"><div class="legend-sw" style="background:#EEEDFE;border:1px solid #7F77DD"></div> Sampled (in pool)</div>
+    <div class="legend-item"><div class="legend-sw" style="border:2.5px solid #D85A30;background:transparent"></div> Newly sampled</div>
+    <div class="legend-item"><div class="legend-sw" style="border:2px dashed #BA7517;background:transparent"></div> Scanning...</div>
+    <div class="legend-item"><div class="legend-sw" style="background:#E1F5EE;border:1.5px solid #1D9E75"></div> Match ✓</div>
+    <div class="legend-item"><div class="legend-sw" style="background:transparent;border:1.5px solid #E24B4A"></div> No match ✗</div>
+  </div>
+  <div class="controls">
+    <button class="btn primary" id="btn-step">Next step</button>
+    <button class="btn" id="btn-auto">Auto-play</button>
+    <button class="btn" id="btn-reset">Reset</button>
+    <span class="sp-lbl" id="sp-lbl">Speed: 2x</span>
+    <input type="range" min="1" max="4" value="2" step="1" id="sp-sl">
+  </div>
+</div>
+
+<script>
+const TL=[
+  {id:'L1',color:'Red',val:10,label:'L1',sub:'color=Red, val=10'},
+  {id:'L2',color:'Blue',val:25,label:'L2',sub:'color=Blue, val=25'},
+  {id:'L3',color:'Green',val:15,label:'L3',sub:'color=Green, val=15'},
+  {id:'L4',color:'Red',val:30,label:'L4',sub:'color=Red, val=30'},
+  {id:'L5',color:'Blue',val:20,label:'L5',sub:'color=Blue, val=20'},
+  {id:'L6',color:'Yellow',val:5,label:'L6',sub:'color=Yellow, val=5'},
+];
+const TR=[
+  {id:'R1',color:'Blue',wt:3,label:'R1',sub:'color=Blue, wt=3'},
+  {id:'R2',color:'Red',wt:7,label:'R2',sub:'color=Red, wt=7'},
+  {id:'R3',color:'Green',wt:4,label:'R3',sub:'color=Green, wt=4'},
+  {id:'R4',color:'Blue',wt:6,label:'R4',sub:'color=Blue, wt=6'},
+  {id:'R5',color:'Purple',wt:2,label:'R5',sub:'color=Purple, wt=2'},
+  {id:'R6',color:'Red',wt:5,label:'R6',sub:'color=Red, wt=5'},
+];
+
+const PAL={
+  l:{fill:'#EEEDFE',stroke:'#7F77DD',text:'#3C3489',sub:'#534AB7'},
+  r:{fill:'#FAEEDA',stroke:'#BA7517',text:'#633806',sub:'#854F0B'},
+  off:{fill:'#F1EFE8',stroke:'#D3D1C7',text:'#B4B2A9',sub:'#D3D1C7'},
+  hi:'#D85A30',scan:'#BA7517',
+  matchFill:'#E1F5EE',matchStroke:'#1D9E75',matchText:'#085041',matchSub:'#0F6E56',matchEdge:'#1D9E75',
+  noMatch:'#E24B4A',edge:'#C4C2BC',edgeHi:'#D85A30',label:'#888780',
+};
+
+const nW=160,nH=36,gap=10,colX=[70,470],headerY=18,topY=42;
+const ys=Array.from({length:6},(_,i)=>topY+i*(nH+gap));
+
+const nodes=[];
+TL.forEach((t,i)=>nodes.push({...t,side:'l',x:colX[0],y:ys[i],w:nW,h:nH}));
+TR.forEach((t,i)=>nodes.push({...t,side:'r',x:colX[1],y:ys[i],w:nW,h:nH}));
+
+const allEdges=[];
+TL.forEach(l=>{TR.forEach(r=>{if(l.color===r.color)allEdges.push({from:l.id,to:r.id});});});
+
+function nById(id){return nodes.find(n=>n.id===id);}
+function randInt(n){return Math.floor(Math.random()*n);}
+function shuffle(a){const b=[...a];for(let i=b.length-1;i>0;i--){const j=randInt(i+1);[b[i],b[j]]=[b[j],b[i]];}return b;}
+
+const svg=document.getElementById('graph');
+
+function buildSVG(){
+  let s=`<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>`;
+  s+=`<text x="${colX[0]+nW/2}" y="${headerY}" text-anchor="middle" font-size="13" font-weight="500" fill="${PAL.l.text}">Table L (6)</text>`;
+  s+=`<text x="${colX[1]+nW/2}" y="${headerY}" text-anchor="middle" font-size="13" font-weight="500" fill="${PAL.r.text}">Table R (6)</text>`;
+  s+=`<text x="350" y="${headerY}" text-anchor="middle" font-size="11" fill="${PAL.label}">join on color</text>`;
+  allEdges.forEach((e,i)=>{
+    const a=nById(e.from),b=nById(e.to);
+    const x1=a.x+a.w,y1=a.y+a.h/2,x2=b.x,y2=b.y+b.h/2,mx=(x1+x2)/2;
+    s+=`<path id="edge-${i}" d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${PAL.edge}" stroke-width="0" opacity="0" marker-end="url(#ah)"/>`;
+  });
+  s+=`<path id="scan-line" d="M0 0" fill="none" stroke="${PAL.scan}" stroke-width="1.5" stroke-dasharray="4 3" opacity="0"/>`;
+  nodes.forEach(n=>{
+    s+=`<g id="node-${n.id}">`;
+    s+=`<rect id="rect-${n.id}" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="7" fill="${PAL.off.fill}" stroke="${PAL.off.stroke}" stroke-width="1"/>`;
+    s+=`<text id="t1-${n.id}" x="${n.x+n.w/2}" y="${n.y+13}" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="${PAL.off.text}">${n.label}</text>`;
+    s+=`<text id="t2-${n.id}" x="${n.x+n.w/2}" y="${n.y+26}" text-anchor="middle" dominant-baseline="central" font-size="9.5" fill="${PAL.off.sub}">${n.sub}</text>`;
+    s+=`<text id="ind-${n.id}" x="${n.x+n.w-10}" y="${n.y+nH/2}" text-anchor="middle" dominant-baseline="central" font-size="13" fill="${PAL.noMatch}" opacity="0"></text>`;
+    s+=`</g>`;
+  });
+  svg.innerHTML=s;
+}
+
+function sty(id,mode){
+  const n=nById(id),rect=document.getElementById('rect-'+id),t1=document.getElementById('t1-'+id),t2=document.getElementById('t2-'+id);
+  if(!rect)return;
+  const base=n.side==='l'?PAL.l:PAL.r;
+  const m={
+    off:[PAL.off.fill,PAL.off.stroke,'1',PAL.off.text,PAL.off.sub],
+    on:[base.fill,base.stroke,'1',base.text,base.sub],
+    new:[base.fill,PAL.hi,'3',base.text,base.sub],
+    scan:[base.fill,PAL.scan,'2.5',base.text,base.sub],
+    match:[PAL.matchFill,PAL.matchStroke,'2.5',PAL.matchText,PAL.matchSub],
+    miss:[base.fill,PAL.noMatch,'2',base.text,base.sub],
+  }[mode]||[PAL.off.fill,PAL.off.stroke,'1',PAL.off.text,PAL.off.sub];
+  rect.setAttribute('fill',m[0]);rect.setAttribute('stroke',m[1]);rect.setAttribute('stroke-width',m[2]);
+  if(mode==='scan'){rect.setAttribute('stroke-dasharray','4 3');}else{rect.removeAttribute('stroke-dasharray');}
+  t1.setAttribute('fill',m[3]);t2.setAttribute('fill',m[4]);
+}
+
+function showInd(id,type){
+  const el=document.getElementById('ind-'+id);if(!el)return;
+  if(type==='match'){el.textContent='✓';el.setAttribute('fill',PAL.matchStroke);el.setAttribute('opacity','1');}
+  else if(type==='miss'){el.textContent='✗';el.setAttribute('fill',PAL.noMatch);el.setAttribute('opacity','0.7');}
+  else{el.setAttribute('opacity','0');el.textContent='';}
+}
+
+function showEdge(idx,mode){
+  const el=document.getElementById('edge-'+idx);if(!el)return;
+  if(mode==='match'){el.setAttribute('stroke',PAL.matchEdge);el.setAttribute('stroke-width','2');el.setAttribute('opacity','1');el.removeAttribute('stroke-dasharray');}
+  else if(mode==='scan'){el.setAttribute('stroke',PAL.scan);el.setAttribute('stroke-width','1.5');el.setAttribute('opacity','0.8');el.setAttribute('stroke-dasharray','4 3');}
+  else if(mode==='dim'){el.setAttribute('stroke',PAL.edge);el.setAttribute('stroke-width','0.7');el.setAttribute('opacity','0.4');el.removeAttribute('stroke-dasharray');}
+  else{el.setAttribute('stroke-width','0');el.setAttribute('opacity','0');el.removeAttribute('stroke-dasharray');}
+}
+
+function drawScanLine(fromId,toId,show){
+  const sl=document.getElementById('scan-line');
+  if(!show){sl.setAttribute('opacity','0');return;}
+  const a=nById(fromId),b=nById(toId);
+  const x1=a.side==='l'?a.x+a.w:a.x,y1=a.y+a.h/2;
+  const x2=b.side==='l'?b.x+b.w:b.x,y2=b.y+b.h/2;
+  const mx=(x1+x2)/2;
+  sl.setAttribute('d',`M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
+  sl.setAttribute('opacity','0.8');
+}
+
+let sampledL=[],sampledR=[],round=0,matchCount=0,runSum=0;
+let autoTm=null,shuffledL=[],shuffledR=[];
+let foundMatches=[];
+let stepQueue=[],qPos=0;
+let scanQueue=[],scanPos=0,inScan=false,scanNewId='',scanResults=[];
+
+function buildQueue(){
+  stepQueue=[];
+  for(let r=0;r<Math.max(TL.length,TR.length);r++){
+    const li=r<TL.length?r:-1,ri=r<TR.length?r:-1;
+    if(li>=0){stepQueue.push({type:'sampleL',idx:li,round:r+1});stepQueue.push({type:'scanLvsR',lIdx:li,round:r+1});}
+    if(ri>=0){stepQueue.push({type:'sampleR',idx:ri,round:r+1});stepQueue.push({type:'scanRvsL',rIdx:ri,round:r+1,skipL:li>=0?li:-1});}
+  }
+}
+
+function refreshBase(){
+  nodes.forEach(n=>{
+    const sampled=n.side==='l'?sampledL:sampledR;
+    sty(n.id,sampled.includes(n.id)?'on':'off');showInd(n.id,'');
+  });
+  allEdges.forEach((e,i)=>{
+    if(foundMatches.some(m=>m.lid===e.from&&m.rid===e.to))showEdge(i,'dim');
+    else showEdge(i,'hide');
+  });
+  drawScanLine('','',false);
+}
+
+function updStats(){
+  document.getElementById('s-round').textContent=round;
+  document.getElementById('s-sl').textContent=sampledL.length+' / '+TL.length;
+  document.getElementById('s-sr').textContent=sampledR.length+' / '+TR.length;
+  document.getElementById('s-matches').textContent=matchCount;
+  document.getElementById('s-sum').textContent=runSum;
+}
+function narrate(h){document.getElementById('narration').innerHTML=h;}
+function setLog(h){document.getElementById('match-log').innerHTML=h;}
+
+function doStep(){
+  if(inScan){
+    if(scanPos<scanQueue.length){
+      const target=scanQueue[scanPos];
+      const newNode=nById(scanNewId);
+      if(scanPos>0){const prev=scanQueue[scanPos-1];const wasM=scanResults[scanPos-1];sty(prev.id,wasM?'match':'on');if(!wasM)showInd(prev.id,'miss');}
+      sty(target.id,'scan');drawScanLine(scanNewId,target.id,true);
+      const isMatch=target.color===newNode.color;
+      scanResults.push(isMatch);
+      if(isMatch){
+        const lid=newNode.side==='l'?newNode.id:target.id;
+        const rid=newNode.side==='r'?newNode.id:target.id;
+        const ei=allEdges.findIndex(e=>e.from===lid&&e.to===rid);
+        if(!foundMatches.some(m=>m.lid===lid&&m.rid===rid)){
+          const ln=TL.find(l=>l.id===lid),rn=TR.find(r=>r.id===rid);
+          const product=ln.val*rn.wt;matchCount++;runSum+=product;
+          foundMatches.push({lid,rid});
+          if(ei>=0)showEdge(ei,'match');
+          sty(target.id,'match');showInd(target.id,'match');drawScanLine(scanNewId,target.id,false);
+          setLog('Match! <strong>'+lid+'</strong> ⋈ <strong>'+rid+'</strong> → val×wt = '+ln.val+'×'+rn.wt+' = '+product);
+          narrate('Checking <strong>'+scanNewId+'</strong> vs <strong>'+target.id+'</strong> (color='+target.color+'): <strong>Match!</strong>');
+        } else {
+          sty(target.id,'match');showInd(target.id,'match');drawScanLine(scanNewId,target.id,false);
+          setLog('Already counted: '+lid+' ⋈ '+rid);
+          narrate('Checking <strong>'+scanNewId+'</strong> vs <strong>'+target.id+'</strong>: match, but already counted.');
+        }
+      } else {
+        narrate('Checking <strong>'+scanNewId+'</strong> (color='+newNode.color+') vs <strong>'+target.id+'</strong> (color='+target.color+'): <strong>no match</strong>.');
+        setLog(newNode.color+' ≠ '+target.color);
+      }
+      scanPos++;updStats();return;
+    } else {
+      inScan=false;
+      if(scanPos>0&&scanQueue.length>0){const last=scanQueue[scanPos-1];const wasM=scanResults[scanPos-1];sty(last.id,wasM?'match':'on');if(!wasM)showInd(last.id,'miss');}
+      drawScanLine('','',false);
+      const mc=scanResults.filter(Boolean).length;
+      if(scanQueue.length===0){narrate('No tuples in the other table to scan yet.');}
+      else{narrate('Scan complete for <strong>'+scanNewId+'</strong>: checked '+scanQueue.length+' tuple'+(scanQueue.length>1?'s':'')+', found <strong>'+mc+'</strong> match'+(mc!==1?'es':'')+'.');}
+      setLog('');sty(scanNewId,'new');updStats();return;
+    }
+  }
+  if(qPos>=stepQueue.length){narrate('All tuples sampled. Ripple Join complete! Matches: <strong>'+matchCount+'</strong>, SUM = <strong>'+runSum+'</strong>.');stopAuto();return;}
+  const step=stepQueue[qPos];qPos++;
+  if(step.type==='sampleL'){
+    round=step.round;refreshBase();setLog('');
+    const t=shuffledL[step.idx];sampledL.push(t.id);sty(t.id,'new');
+    narrate('Round '+round+': Sample <strong>'+t.id+'</strong> from Table L (color='+t.color+'). Scanning '+sampledR.length+' seen R tuples...');updStats();
+  } else if(step.type==='scanLvsR'){
+    const t=shuffledL[step.lIdx];scanNewId=t.id;
+    scanQueue=sampledR.map(rid=>({id:rid,color:TR.find(r=>r.id===rid).color}));
+    scanPos=0;scanResults=[];inScan=true;
+    if(scanQueue.length===0){inScan=false;narrate('No R tuples sampled yet — nothing to scan.');setLog('');}
+    else{narrate('Scanning <strong>'+t.id+'</strong> (color='+t.color+') against '+scanQueue.length+' seen R tuple'+(scanQueue.length>1?'s':'')+'...');}
+    updStats();
+  } else if(step.type==='sampleR'){
+    refreshBase();setLog('');
+    const t=shuffledR[step.idx];sampledR.push(t.id);sty(t.id,'new');
+    narrate('Round '+round+': Sample <strong>'+t.id+'</strong> from Table R (color='+t.color+'). Scanning '+sampledL.length+' seen L tuples...');updStats();
+  } else if(step.type==='scanRvsL'){
+    const t=shuffledR[step.rIdx];scanNewId=t.id;
+    scanQueue=sampledL.map(lid=>({id:lid,color:TL.find(l=>l.id===lid).color}));
+    scanPos=0;scanResults=[];inScan=true;
+    if(scanQueue.length===0){inScan=false;narrate('No L tuples sampled yet — nothing to scan.');setLog('');}
+    else{narrate('Scanning <strong>'+t.id+'</strong> (color='+t.color+') against '+scanQueue.length+' seen L tuple'+(scanQueue.length>1?'s':'')+'...');}
+    updStats();
+  }
+}
+
+function stopAuto(){if(autoTm){clearInterval(autoTm);autoTm=null;}document.getElementById('btn-auto').textContent='Auto-play';}
+function toggleAuto(){
+  if(autoTm){stopAuto();return;}
+  const sp=[1200,700,400,200],v=parseInt(document.getElementById('sp-sl').value);
+  autoTm=setInterval(()=>{if(qPos>=stepQueue.length&&!inScan){stopAuto();return;}doStep();},sp[v-1]);
+  document.getElementById('btn-auto').textContent='Pause';
+}
+function resetAll(){
+  stopAuto();sampledL=[];sampledR=[];round=0;matchCount=0;runSum=0;
+  foundMatches=[];qPos=0;inScan=false;scanQueue=[];scanPos=0;scanResults=[];
+  shuffledL=shuffle(TL);shuffledR=shuffle(TR);
+  buildQueue();buildSVG();updStats();setLog('');
+  narrate('Press <strong>Next step</strong> to begin. Each round: sample one from L, scan all seen R; then sample one from R, scan all seen L.');
+}
+
+document.getElementById('btn-step').onclick=()=>{stopAuto();doStep();};
+document.getElementById('btn-auto').onclick=toggleAuto;
+document.getElementById('btn-reset').onclick=resetAll;
+document.getElementById('sp-sl').oninput=function(){document.getElementById('sp-lbl').textContent='Speed: '+this.value+'x';if(autoTm){stopAuto();toggleAuto();}};
+
+shuffledL=shuffle(TL);shuffledR=shuffle(TR);
+buildQueue();buildSVG();updStats();
+</script>
+
+</body>
+</html>
